@@ -7,6 +7,7 @@ use App\Http\Requests\UpdateJournalRequest;
 use App\Http\Resources\JournalEntryResource;
 use App\Models\JournalEntry;
 use App\Models\JournalTag;
+use App\Support\RequestInput;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -24,12 +25,14 @@ class JournalEntryController extends Controller
             ->with(['tags', 'images']);
 
         // Search in title, content, or tags
-        if ($search = $request->input('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                  ->orWhere('content', 'like', "%{$search}%")
-                  ->orWhereHas('tags', function ($tq) use ($search) {
-                      $tq->where('name', 'like', "%{$search}%");
+        $search = $request->input('search');
+        if (is_string($search) && $search !== '') {
+            $pattern = RequestInput::likeContains($search);
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw("title LIKE ? ESCAPE '!'", [$pattern])
+                  ->orWhereRaw("content LIKE ? ESCAPE '!'", [$pattern])
+                  ->orWhereHas('tags', function ($tq) use ($pattern) {
+                      $tq->whereRaw("journal_tags.name LIKE ? ESCAPE '!'", [$pattern]);
                   });
             });
         }
@@ -92,7 +95,7 @@ class JournalEntryController extends Controller
             $query->orderBy('journal_date', 'desc')->orderBy('id', 'desc');
         }
 
-        $perPage = (int) $request->input('per_page', 10);
+        $perPage = RequestInput::perPage($request->input('per_page'), 10);
         $entries = $query->paginate($perPage);
 
         return response()->json([
@@ -145,14 +148,10 @@ class JournalEntryController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
-        $entry = JournalEntry::with(['tags', 'images'])->findOrFail($id);
-
-        if ($entry->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized access to journal entry.',
-            ], 403);
-        }
+        // Owner-scoped lookup: another user's entry is indistinguishable
+        // from a nonexistent one (404), so IDs cannot be enumerated.
+        $entry = JournalEntry::where('user_id', $request->user()->id)
+            ->with(['tags', 'images'])->findOrFail($id);
 
         return response()->json([
             'success' => true,
@@ -166,14 +165,7 @@ class JournalEntryController extends Controller
      */
     public function update(UpdateJournalRequest $request, int $id): JsonResponse
     {
-        $entry = JournalEntry::findOrFail($id);
-
-        if ($entry->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized access to journal entry.',
-            ], 403);
-        }
+        $entry = JournalEntry::where('user_id', $request->user()->id)->findOrFail($id);
 
         DB::transaction(function () use ($request, $entry) {
             $data = $request->validated();
@@ -201,15 +193,9 @@ class JournalEntryController extends Controller
      */
     public function destroy(Request $request, int $id): JsonResponse
     {
-        $entry = JournalEntry::findOrFail($id);
+        $entry = JournalEntry::where('user_id', $request->user()->id)->findOrFail($id);
 
-        if ($entry->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized access to journal entry.',
-            ], 403);
-        }
-
+        // Model deleting event removes image files/rows and detaches tags.
         $entry->delete();
 
         return response()->json([
@@ -224,14 +210,7 @@ class JournalEntryController extends Controller
      */
     public function toggleFavorite(Request $request, int $id): JsonResponse
     {
-        $entry = JournalEntry::findOrFail($id);
-
-        if ($entry->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized access to journal entry.',
-            ], 403);
-        }
+        $entry = JournalEntry::where('user_id', $request->user()->id)->findOrFail($id);
 
         $entry->is_favorite = ! $entry->is_favorite;
         $entry->save();
@@ -258,23 +237,21 @@ class JournalEntryController extends Controller
         $validated = $request->validate([
             'id' => ['nullable', 'integer'],
             'title' => ['nullable', 'string', 'max:255'],
-            'type' => ['nullable', 'string'],
-            'content' => ['nullable', 'string'],
-            'data' => ['nullable', 'array'],
-            'mood' => ['nullable', 'string'],
-            'mood_score' => ['nullable', 'integer'],
+            // Same template/mood bounds as StoreJournalRequest.
+            'type' => ['nullable', 'string', 'in:classic,reflection,planner,mood,gratitude,free_writing,travel,study,work,dream'],
+            'content' => ['nullable', 'string', 'max:' . RequestInput::MAX_CONTENT_LENGTH],
+            'data' => ['nullable', 'array', RequestInput::boundedJsonSize()],
+            'mood' => ['nullable', 'string', 'max:50'],
+            'mood_score' => ['nullable', 'integer', 'min:1', 'max:10'],
             'journal_date' => ['nullable', 'date'],
-            'tags' => ['nullable', 'array'],
+            'tags' => ['nullable', 'array', 'max:' . RequestInput::MAX_TAGS],
         ]);
 
         $tags = $validated['tags'] ?? null;
         unset($validated['tags'], $validated['id']);
 
         if ($targetId) {
-            $entry = JournalEntry::findOrFail($targetId);
-            if ($entry->user_id !== $userId) {
-                return response()->json(['success' => false, 'message' => 'Unauthorized.'], 403);
-            }
+            $entry = JournalEntry::where('user_id', $userId)->findOrFail($targetId);
             $entry->update($validated);
         } else {
             $validated['user_id'] = $userId;
@@ -322,19 +299,37 @@ class JournalEntryController extends Controller
     private function syncTags(JournalEntry $entry, array $tags, int $userId): void
     {
         $tagIds = [];
+        $requestedIds = [];
         foreach ($tags as $tagItem) {
             if (is_numeric($tagItem)) {
-                $tagIds[] = (int) $tagItem;
+                $requestedIds[] = (int) $tagItem;
             } elseif (is_string($tagItem) && trim($tagItem) !== '') {
+                // Same length bound as StoreTagRequest; over-long names are
+                // dropped rather than truncated (which could collide with
+                // a different existing tag) or stored unbounded.
                 $name = trim($tagItem);
+                if (mb_strlen($name) > 50) {
+                    continue;
+                }
                 $tag = JournalTag::firstOrCreate(
                     ['user_id' => $userId, 'name' => $name],
                     ['color' => $this->getRandomTagColor()]
                 );
                 $tagIds[] = $tag->id;
-            } elseif (is_array($tagItem) && !empty($tagItem['id'])) {
-                $tagIds[] = (int) $tagItem['id'];
+            } elseif (is_array($tagItem) && !empty($tagItem['id']) && is_numeric($tagItem['id'])) {
+                $requestedIds[] = (int) $tagItem['id'];
             }
+        }
+
+        if ($requestedIds !== []) {
+            // Only the entry owner's own tags may be attached. Foreign or
+            // nonexistent IDs are silently dropped, so tag existence is
+            // not leaked and another user's tag names never surface here.
+            $ownedIds = JournalTag::where('user_id', $userId)
+                ->whereIn('id', array_unique($requestedIds))
+                ->pluck('id')
+                ->all();
+            $tagIds = array_merge($tagIds, $ownedIds);
         }
 
         $entry->tags()->sync(array_unique($tagIds));

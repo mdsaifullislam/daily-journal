@@ -39,6 +39,17 @@ class JournalEntry extends Model
 
     protected $appends = ['word_count', 'character_count'];
 
+    protected static function booted(): void
+    {
+        static::deleting(function (JournalEntry $entry): void {
+            // Delete images one by one so each file is removed from disk
+            // (JournalImage deleting event); the DB cascade alone would
+            // orphan the files.
+            $entry->images->each->delete();
+            $entry->tags()->detach();
+        });
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

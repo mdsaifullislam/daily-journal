@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\JournalEntry;
+use App\Support\RequestInput;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -16,13 +17,15 @@ class AdminJournalController extends Controller
     {
         $query = JournalEntry::with(['user:id,name,email,avatar', 'tags', 'images']);
 
-        if ($search = $request->input('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('title', 'like', "%{$search}%")
-                  ->orWhere('content', 'like', "%{$search}%")
-                  ->orWhereHas('user', function ($uq) use ($search) {
-                      $uq->where('name', 'like', "%{$search}%")
-                         ->orWhere('email', 'like', "%{$search}%");
+        $search = $request->input('search');
+        if (is_string($search) && $search !== '') {
+            $pattern = RequestInput::likeContains($search);
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw("title LIKE ? ESCAPE '!'", [$pattern])
+                  ->orWhereRaw("content LIKE ? ESCAPE '!'", [$pattern])
+                  ->orWhereHas('user', function ($uq) use ($pattern) {
+                      $uq->whereRaw("users.name LIKE ? ESCAPE '!'", [$pattern])
+                         ->orWhereRaw("users.email LIKE ? ESCAPE '!'", [$pattern]);
                   });
             });
         }
@@ -39,7 +42,7 @@ class AdminJournalController extends Controller
             $query->where('is_draft', filter_var($request->input('is_draft'), FILTER_VALIDATE_BOOLEAN));
         }
 
-        $perPage = (int) $request->input('per_page', 15);
+        $perPage = RequestInput::perPage($request->input('per_page'), 15);
         $entries = $query->latest('journal_date')->paginate($perPage);
 
         $transformed = $entries->getCollection()->map(function ($entry) {
@@ -122,8 +125,8 @@ class AdminJournalController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $entry = JournalEntry::findOrFail($id);
-        $entry->tags()->detach();
-        $entry->images()->delete();
+        // Model deleting event removes image files/rows and detaches tags;
+        // a mass images()->delete() would orphan the files on disk.
         $entry->delete();
 
         return response()->json([

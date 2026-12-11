@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Support\RequestInput;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreJournalRequest extends FormRequest
@@ -20,14 +21,14 @@ class StoreJournalRequest extends FormRequest
                 'string',
                 'in:classic,reflection,planner,mood,gratitude,free_writing,travel,study,work,dream',
             ],
-            'content' => ['nullable', 'string'],
-            'data' => ['nullable', 'array'],
+            'content' => ['nullable', 'string', 'max:' . RequestInput::MAX_CONTENT_LENGTH],
+            'data' => ['nullable', 'array', RequestInput::boundedJsonSize()],
             'mood' => ['nullable', 'string', 'max:50'],
             'mood_score' => ['nullable', 'integer', 'min:1', 'max:10'],
             'journal_date' => ['required', 'date'],
             'is_favorite' => ['nullable', 'boolean'],
             'is_draft' => ['nullable', 'boolean'],
-            'tags' => ['nullable', 'array'],
+            'tags' => ['nullable', 'array', 'max:' . RequestInput::MAX_TAGS],
             'tags.*' => ['nullable'],
         ];
     }

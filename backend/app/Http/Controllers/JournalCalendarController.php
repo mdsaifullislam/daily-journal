@@ -17,13 +17,20 @@ class JournalCalendarController extends Controller
     {
         $userId = $request->user()->id;
 
-        // Default to current month if not passed
-        $monthParam = $request->input('month', now()->format('Y-m'));
+        // Default month resolved in the user's timezone when supplied
+        // (?timezone=Asia/Dhaka); explicit month/date params are plain
+        // calendar values and need no conversion.
+        $timezone = $request->input('timezone');
+        if (! is_string($timezone) || ! in_array($timezone, timezone_identifiers_list(), true)) {
+            $timezone = config('app.timezone', 'UTC');
+        }
+
+        $monthParam = $request->input('month', Carbon::now($timezone)->format('Y-m'));
 
         try {
             $carbonMonth = Carbon::createFromFormat('Y-m', $monthParam)->startOfMonth();
         } catch (\Exception $e) {
-            $carbonMonth = now()->startOfMonth();
+            $carbonMonth = Carbon::now($timezone)->startOfMonth();
             $monthParam = $carbonMonth->format('Y-m');
         }
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\RequestInput;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -18,10 +19,12 @@ class AdminUserController extends Controller
     {
         $query = User::withCount(['journalEntries', 'tags']);
 
-        if ($search = $request->input('search')) {
-            $query->where(function ($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%");
+        $search = $request->input('search');
+        if (is_string($search) && $search !== '') {
+            $pattern = RequestInput::likeContains($search);
+            $query->where(function ($q) use ($pattern) {
+                $q->whereRaw("name LIKE ? ESCAPE '!'", [$pattern])
+                  ->orWhereRaw("email LIKE ? ESCAPE '!'", [$pattern]);
             });
         }
 
@@ -48,7 +51,7 @@ class AdminUserController extends Controller
             $query->latest();
         }
 
-        $perPage = (int) $request->input('per_page', 15);
+        $perPage = RequestInput::perPage($request->input('per_page'), 15);
         $users = $query->paginate($perPage);
 
         $transformed = $users->getCollection()->map(function ($u) {
@@ -178,7 +181,11 @@ class AdminUserController extends Controller
             ], 422);
         }
 
-        $user->journalEntries()->delete();
+        // Delete entries one by one so model events remove their image
+        // files; a mass delete would orphan them on disk.
+        $user->journalEntries()->chunkById(100, function ($entries): void {
+            $entries->each->delete();
+        });
         $user->tags()->delete();
         $user->delete();
 

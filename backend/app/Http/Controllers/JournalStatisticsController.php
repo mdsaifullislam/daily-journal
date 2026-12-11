@@ -18,6 +18,16 @@ class JournalStatisticsController extends Controller
     {
         $userId = $request->user()->id;
 
+        // journal_date is a plain calendar date chosen by the user, so
+        // "today"/"this month" must be resolved in the user's timezone,
+        // not the server's (UTC). Clients may pass ?timezone=Asia/Dhaka;
+        // invalid values fall back to the app timezone.
+        $timezone = $request->input('timezone');
+        if (! is_string($timezone) || ! in_array($timezone, timezone_identifiers_list(), true)) {
+            $timezone = config('app.timezone', 'UTC');
+        }
+        $now = Carbon::now($timezone);
+
         // Base query for published (non-draft) journals
         $publishedQuery = JournalEntry::where('user_id', $userId)
             ->where('is_draft', false);
@@ -27,8 +37,8 @@ class JournalStatisticsController extends Controller
         $totalFavorites = (clone $publishedQuery)->where('is_favorite', true)->count();
 
         // Journals this month
-        $startOfMonth = now()->startOfMonth()->toDateString();
-        $endOfMonth = now()->endOfMonth()->toDateString();
+        $startOfMonth = $now->copy()->startOfMonth()->toDateString();
+        $endOfMonth = $now->copy()->endOfMonth()->toDateString();
         $journalsThisMonth = (clone $publishedQuery)
             ->whereBetween('journal_date', [$startOfMonth, $endOfMonth])
             ->count();
@@ -42,7 +52,7 @@ class JournalStatisticsController extends Controller
             ->map(fn ($d) => Carbon::parse($d)->format('Y-m-d'))
             ->toArray();
 
-        $streaks = $this->calculateStreaks($uniqueDates);
+        $streaks = $this->calculateStreaks($uniqueDates, $timezone);
         $currentStreak = $streaks['current_streak'];
         $longestStreak = $streaks['longest_streak'];
 
@@ -90,7 +100,7 @@ class JournalStatisticsController extends Controller
         // Monthly activity (last 6 months)
         $monthlyActivity = [];
         for ($i = 5; $i >= 0; $i--) {
-            $monthDate = now()->subMonths($i);
+            $monthDate = $now->copy()->subMonths($i);
             $mStart = $monthDate->copy()->startOfMonth()->toDateString();
             $mEnd = $monthDate->copy()->endOfMonth()->toDateString();
 
@@ -140,7 +150,7 @@ class JournalStatisticsController extends Controller
      * Streak calculation helper.
      * $dates is sorted descending list of Y-m-d strings.
      */
-    private function calculateStreaks(array $dates): array
+    private function calculateStreaks(array $dates, string $timezone = 'UTC'): array
     {
         if (empty($dates)) {
             return ['current_streak' => 0, 'longest_streak' => 0];
@@ -178,8 +188,8 @@ class JournalStatisticsController extends Controller
 
         // 2. Current Streak
         // Check if user wrote today or yesterday
-        $today = Carbon::today();
-        $yesterday = Carbon::yesterday();
+        $today = Carbon::today($timezone);
+        $yesterday = Carbon::yesterday($timezone);
 
         $todayStr = $today->format('Y-m-d');
         $yesterdayStr = $yesterday->format('Y-m-d');

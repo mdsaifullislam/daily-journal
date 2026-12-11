@@ -51,14 +51,8 @@ class JournalTagController extends Controller
      */
     public function destroy(Request $request, int $id): JsonResponse
     {
-        $tag = JournalTag::findOrFail($id);
-
-        if ($tag->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized.',
-            ], 403);
-        }
+        // Owner-scoped: another user's tag returns 404, not 403.
+        $tag = JournalTag::where('user_id', $request->user()->id)->findOrFail($id);
 
         $tag->delete();
 
