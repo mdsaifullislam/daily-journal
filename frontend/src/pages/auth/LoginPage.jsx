@@ -10,9 +10,13 @@ import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
 import { Sparkles, Mail, Lock, LogIn, Shield, User } from 'lucide-react';
 
+// Demo quick-fill is opt-in (VITE_DEMO_MODE=true) and must match a backend
+// seeded with SEED_DEMO=true. Never enable it on a real deployment.
+const DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
+
 export default function LoginPage() {
-  const [email, setEmail] = useState('demo@example.com');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState(DEMO_MODE ? 'demo@example.com' : '');
+  const [password, setPassword] = useState(DEMO_MODE ? 'password123' : '');
   const [errorMessage, setErrorMessage] = useState('');
 
   const navigate = useNavigate();
@@ -86,7 +90,8 @@ export default function LoginPage() {
           </p>
         </div>
 
-        {/* Demo & Admin Credentials Quick-Fill Banners */}
+        {/* Demo & Admin Credentials Quick-Fill Banners (demo mode only) */}
+        {DEMO_MODE && (
         <div className="grid grid-cols-2 gap-2 text-xs">
           <button
             type="button"
@@ -126,6 +131,7 @@ export default function LoginPage() {
             </span>
           </button>
         </div>
+        )}
 
         {/* Login Card */}
         <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 sm:p-8 shadow-xs">
