@@ -23,8 +23,10 @@ class User extends Authenticatable
         'name',
         'email',
         'password',
-        'role',
-        'is_admin',
+        // 'role' and 'is_admin' are deliberately NOT mass assignable: any
+        // future User::create($request->all())-style bug would otherwise be
+        // a privilege escalation. Set them explicitly via forceFill() in
+        // the admin/seeder code paths that are allowed to.
         'avatar',
         'bio',
         'settings',

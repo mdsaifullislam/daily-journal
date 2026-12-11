@@ -103,7 +103,7 @@ class AdminJournalController extends Controller
                 'tags' => $entry->tags->map(fn ($t) => ['id' => $t->id, 'name' => $t->name, 'color' => $t->color]),
                 'images' => $entry->images->map(fn ($img) => [
                     'id' => $img->id,
-                    'url' => asset('storage/' . $img->image_path),
+                    'url' => $img->url, // signed URL to the private-disk route
                     'original_name' => $img->original_name,
                 ]),
                 'user' => [
@@ -123,6 +123,10 @@ class AdminJournalController extends Controller
     {
         $entry = JournalEntry::findOrFail($id);
         $entry->tags()->detach();
+        foreach ($entry->images as $image) {
+            \Illuminate\Support\Facades\Storage::disk('private')->delete($image->image_path);
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($image->image_path);
+        }
         $entry->images()->delete();
         $entry->delete();
 

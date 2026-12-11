@@ -551,7 +551,7 @@ export default function AdminDashboardPage() {
                 <div className="p-4 rounded-2xl bg-stone-50 dark:bg-stone-800/40 border border-stone-200 dark:border-stone-700/80 space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
-                      <Upload className="w-4 h-4 text-amber-500" /> Option 1: Upload Image File (PNG, JPG, SVG, WebP)
+                      <Upload className="w-4 h-4 text-amber-500" /> Option 1: Upload Image File (PNG, JPG, WebP, GIF)
                     </span>
                     <span className="text-[10px] text-stone-400">Max 4MB</span>
                   </div>
@@ -560,7 +560,7 @@ export default function AdminDashboardPage() {
                     type="file"
                     ref={overviewFileInputRef}
                     onChange={handleLogoFileChange}
-                    accept="image/png, image/jpeg, image/webp, image/svg+xml, image/gif"
+                    accept="image/png, image/jpeg, image/webp, image/gif"
                     className="hidden"
                   />
 
@@ -1020,7 +1020,7 @@ export default function AdminDashboardPage() {
                       type="file"
                       ref={fileInputRef}
                       onChange={handleLogoFileChange}
-                      accept="image/png, image/jpeg, image/webp, image/svg+xml, image/gif"
+                      accept="image/png, image/jpeg, image/webp, image/gif"
                       className="hidden"
                     />
                     <Button
@@ -1034,7 +1034,7 @@ export default function AdminDashboardPage() {
                       Browse & Upload Image File
                     </Button>
                     <p className="text-[10px] text-stone-400">
-                      Supports PNG, JPG, JPEG, SVG, WebP (Max 4MB) · Renders clean without any background
+                      Supports PNG, JPG, JPEG, WebP, GIF (Max 4MB) · Renders clean without any background
                     </p>
                   </div>
                 </div>

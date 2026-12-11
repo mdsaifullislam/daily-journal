@@ -18,7 +18,6 @@ class JournalImageResource extends JsonResource
             'id' => $this->id,
             'journal_entry_id' => $this->journal_entry_id,
             'url' => $this->url,
-            'image_path' => $this->image_path,
             'original_name' => $this->original_name,
             'file_size' => $this->file_size,
             'mime_type' => $this->mime_type,
