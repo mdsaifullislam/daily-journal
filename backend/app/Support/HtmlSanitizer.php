@@ -88,7 +88,13 @@ class HtmlSanitizer
             }
 
             if (! $child instanceof \DOMElement) {
-                continue; // text nodes are inert
+                // Keep text only. Processing instructions / CDATA /
+                // doctype nodes are dropped so stored content stays
+                // allowlist-only for any future sink.
+                if (! $child instanceof \DOMText) {
+                    $node->removeChild($child);
+                }
+                continue;
             }
 
             $tag = strtolower($child->tagName);
@@ -145,11 +151,14 @@ class HtmlSanitizer
                 continue;
             }
 
-            if ($tag === 'input' && $name === 'type'
-                && strtolower($attribute->value) !== 'checkbox') {
-                // Only checklist checkboxes may survive.
-                $element->setAttribute('type', 'checkbox');
-            }
+        }
+
+        if ($tag === 'input') {
+            // Unconditional: an <input> with NO type defaults to a live
+            // text field in browsers (credential-phishing markup in the
+            // admin preview). Only inert checklist checkboxes survive.
+            $element->setAttribute('type', 'checkbox');
+            $element->setAttribute('disabled', 'disabled');
         }
 
         if ($tag === 'a' && $element->hasAttribute('href')) {

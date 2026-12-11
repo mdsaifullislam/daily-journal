@@ -29,7 +29,10 @@ class DatabaseSeeder extends Seeder
         ];
 
         foreach ($settings as $key => $value) {
-            \App\Models\SystemSetting::updateOrCreate(
+            // firstOrCreate: defaults only. updateOrCreate here meant
+            // every re-seed silently re-opened registration an admin
+            // had closed and wiped branding (logo/name/colours).
+            \App\Models\SystemSetting::firstOrCreate(
                 ['key' => $key],
                 ['value' => $value, 'group' => 'general']
             );
