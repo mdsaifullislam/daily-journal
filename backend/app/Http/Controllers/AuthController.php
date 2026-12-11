@@ -11,6 +11,8 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -139,6 +141,12 @@ class AuthController extends Controller
             'password' => Hash::make($request->new_password),
         ]);
 
+        // Revoke every other session; the current one stays signed in.
+        $currentTokenId = $request->user()->currentAccessToken()?->id;
+        $user->tokens()
+            ->when($currentTokenId, fn ($query) => $query->where('id', '!=', $currentTokenId))
+            ->delete();
+
         return response()->json([
             'success' => true,
             'message' => 'Password updated successfully',
@@ -147,27 +155,52 @@ class AuthController extends Controller
     }
 
     /**
-     * Forgot password link request (mock/clean implementation).
+     * Request a password reset link.
+     *
+     * The token is only ever delivered by email (with the default `log`
+     * mailer it lands in the Laravel log for local development). It is
+     * never returned in the API response, and the response is identical
+     * whether or not the email belongs to an account, so this endpoint
+     * cannot be used to take over an account or enumerate users.
      */
     public function forgotPassword(Request $request): JsonResponse
     {
-        $request->validate(['email' => 'required|email|exists:users,email']);
+        $request->validate(['email' => 'required|email']);
 
-        // In development/demo, generate a password reset token
-        $token = Str::random(60);
+        $user = User::where('email', $request->email)->first();
 
-        \DB::table('password_reset_tokens')->updateOrInsert(
-            ['email' => $request->email],
-            ['token' => Hash::make($token), 'created_at' => now()]
-        );
+        if ($user) {
+            $token = Str::random(60);
+
+            \DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $user->email],
+                ['token' => Hash::make($token), 'created_at' => now()]
+            );
+
+            $frontendUrl = rtrim(env('FRONTEND_URL', config('app.url')), '/');
+            $resetUrl = $frontendUrl.'/reset-password?'.http_build_query([
+                'email' => $user->email,
+                'token' => $token,
+            ]);
+            $expireMinutes = (int) config('auth.passwords.users.expire', 60);
+
+            try {
+                Mail::raw(
+                    "You requested a password reset for your Daily Journal account.\n\n"
+                    ."Reset your password here (link expires in {$expireMinutes} minutes):\n{$resetUrl}\n\n"
+                    ."If you did not request this, you can ignore this email.",
+                    fn ($message) => $message->to($user->email)->subject('Reset your Daily Journal password')
+                );
+            } catch (\Throwable $e) {
+                // Never leak mailer failures (or the token) to the caller.
+                Log::error('Password reset email failed to send.', ['exception' => $e->getMessage()]);
+            }
+        }
 
         return response()->json([
             'success' => true,
-            'message' => 'Password reset token generated. In a production app this is sent by email.',
-            'data' => [
-                'demo_reset_token' => $token,
-                'email' => $request->email,
-            ],
+            'message' => 'If an account exists for that email, a password reset link has been sent.',
+            'data' => null,
         ]);
     }
 
@@ -184,7 +217,16 @@ class AuthController extends Controller
 
         $record = \DB::table('password_reset_tokens')->where('email', $request->email)->first();
 
-        if (! $record || ! Hash::check($request->token, $record->token)) {
+        $expireMinutes = (int) config('auth.passwords.users.expire', 60);
+        $isExpired = ! $record
+            || ! $record->created_at
+            || now()->diffInMinutes($record->created_at, true) > $expireMinutes;
+
+        if ($isExpired || ! Hash::check($request->token, $record->token)) {
+            if ($record && $isExpired) {
+                \DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+            }
+
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid or expired password reset token.',
@@ -197,6 +239,9 @@ class AuthController extends Controller
         $user->save();
 
         \DB::table('password_reset_tokens')->where('email', $request->email)->delete();
+
+        // A reset must kick out every existing session.
+        $user->tokens()->delete();
 
         return response()->json([
             'success' => true,
