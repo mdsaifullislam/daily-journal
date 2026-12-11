@@ -50,7 +50,7 @@ class SystemSetting extends Model
         $logoPath = $records['app_logo'] ?? null;
         $logoUrl = null;
         if ($logoPath) {
-            $logoUrl = str_starts_with($logoPath, 'http') ? $logoPath : asset('storage/' . $logoPath);
+            $logoUrl = (str_starts_with($logoPath, 'http') || str_starts_with($logoPath, 'data:image/')) ? $logoPath : asset('storage/' . $logoPath);
         }
 
         return [

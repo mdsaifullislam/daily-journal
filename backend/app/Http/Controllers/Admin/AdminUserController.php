@@ -8,6 +8,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class AdminUserController extends Controller
 {
@@ -86,17 +87,15 @@ class AdminUserController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users,email',
-            'password' => 'required|string|min:6',
+            'password' => ['required', 'string', Password::defaults()],
             'role' => 'required|in:admin,user',
             'bio' => 'nullable|string|max:1000',
         ]);
 
-        $user = User::create([
+        $user = new User([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'password' => Hash::make($validated['password']),
-            'role' => $validated['role'],
-            'is_admin' => $validated['role'] === 'admin',
             'bio' => $validated['bio'] ?? null,
             'settings' => [
                 'theme' => 'light',
@@ -104,6 +103,12 @@ class AdminUserController extends Controller
                 'font_family' => 'sans',
             ],
         ]);
+        // role/is_admin are not mass assignable; an admin setting them is
+        // exactly the explicit forceFill() case.
+        $user->forceFill([
+            'role' => $validated['role'],
+            'is_admin' => $validated['role'] === 'admin',
+        ])->save();
 
         return response()->json([
             'success' => true,
@@ -130,16 +135,17 @@ class AdminUserController extends Controller
         $validated = $request->validate([
             'name' => 'required|string|max:255',
             'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
-            'password' => 'nullable|string|min:6',
+            'password' => ['nullable', 'string', Password::defaults()],
             'role' => 'required|in:admin,user',
             'bio' => 'nullable|string|max:1000',
         ]);
 
+        $wasAdmin = $user->isAdmin();
+        $emailChanged = $validated['email'] !== $user->email;
+
         $updateData = [
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'role' => $validated['role'],
-            'is_admin' => $validated['role'] === 'admin',
             'bio' => $validated['bio'] ?? $user->bio,
         ];
 
@@ -148,6 +154,17 @@ class AdminUserController extends Controller
         }
 
         $user->update($updateData);
+        $user->forceFill([
+            'role' => $validated['role'],
+            'is_admin' => $validated['role'] === 'admin',
+        ])->save();
+
+        // Credential or privilege changes revoke existing tokens: a
+        // demoted admin or a user whose password/email an admin just
+        // changed must not keep riding an old token (issue #5).
+        if (! empty($validated['password']) || $emailChanged || ($wasAdmin && ! $user->isAdmin())) {
+            $user->tokens()->delete();
+        }
 
         return response()->json([
             'success' => true,
@@ -178,6 +195,13 @@ class AdminUserController extends Controller
             ], 422);
         }
 
+        $user->tokens()->delete();
+        foreach ($user->journalEntries()->with('images')->get() as $entry) {
+            foreach ($entry->images as $image) {
+                \Illuminate\Support\Facades\Storage::disk('private')->delete($image->image_path);
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($image->image_path);
+            }
+        }
         $user->journalEntries()->delete();
         $user->tags()->delete();
         $user->delete();

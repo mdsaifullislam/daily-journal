@@ -12,6 +12,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -33,8 +34,8 @@ class AuthController extends Controller
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'role' => 'user',
-            'is_admin' => false,
+            // role/is_admin are not mass assignable; DB defaults
+            // (role=user, is_admin=false) apply to self-registration.
             'settings' => [
                 'theme' => 'light',
                 'auto_save' => true,
@@ -67,7 +68,9 @@ class AuthController extends Controller
             ]);
         }
 
-        // Revoke previous tokens optionally or generate new one
+        // Tokens expire (config/sanctum.php, 7 days by default) and are
+        // revoked on password change/reset; other devices stay signed in
+        // until then or until POST /logout-all.
         $token = $user->createToken('auth_token')->plainTextToken;
 
         return response()->json([
@@ -90,6 +93,20 @@ class AuthController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Logged out successfully',
+            'data' => null,
+        ]);
+    }
+
+    /**
+     * Revoke every token for the user (all devices).
+     */
+    public function logoutAll(Request $request): JsonResponse
+    {
+        $request->user()->tokens()->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Logged out from all devices successfully',
             'data' => null,
         ]);
     }
@@ -139,6 +156,14 @@ class AuthController extends Controller
             'password' => Hash::make($request->new_password),
         ]);
 
+        // A password change must kick out other sessions: revoke every
+        // token except the one making this request.
+        $currentToken = $request->user()->currentAccessToken();
+        $currentTokenId = $currentToken instanceof \Laravel\Sanctum\PersonalAccessToken ? $currentToken->id : null;
+        $user->tokens()
+            ->when($currentTokenId, fn ($q) => $q->where('id', '!=', $currentTokenId))
+            ->delete();
+
         return response()->json([
             'success' => true,
             'message' => 'Password updated successfully',
@@ -179,7 +204,7 @@ class AuthController extends Controller
         $request->validate([
             'token' => 'required|string',
             'email' => 'required|email|exists:users,email',
-            'password' => 'required|string|min:8|confirmed',
+            'password' => ['required', 'string', Password::defaults(), 'confirmed'],
         ]);
 
         $record = \DB::table('password_reset_tokens')->where('email', $request->email)->first();
@@ -195,6 +220,9 @@ class AuthController extends Controller
         $user = User::where('email', $request->email)->first();
         $user->password = Hash::make($request->password);
         $user->save();
+
+        // Whoever held the old password (or a stolen token) is logged out.
+        $user->tokens()->delete();
 
         \DB::table('password_reset_tokens')->where('email', $request->email)->delete();
 

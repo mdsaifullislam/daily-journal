@@ -41,8 +41,6 @@ class DatabaseSeeder extends Seeder
             [
                 'name' => 'System Admin',
                 'password' => Hash::make('admin123'),
-                'role' => 'admin',
-                'is_admin' => true,
                 'avatar' => null,
                 'bio' => 'Super Administrator with full control over brand customization, system settings, and user moderation.',
                 'settings' => [
@@ -53,14 +51,15 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
+        // role/is_admin are not mass assignable (issue #5).
+        $admin->forceFill(['role' => 'admin', 'is_admin' => true])->save();
+
         // 2. Create or update Demo User
         $user = User::updateOrCreate(
             ['email' => 'demo@example.com'],
             [
                 'name' => 'Alex Morgan',
                 'password' => Hash::make('password123'),
-                'role' => 'user',
-                'is_admin' => false,
                 'avatar' => null,
                 'bio' => 'Writer, creator, and lifelong learner. Documenting daily reflections, ideas, and growth.',
                 'settings' => [
@@ -70,6 +69,8 @@ class DatabaseSeeder extends Seeder
                 ],
             ]
         );
+
+        $user->forceFill(['role' => 'user', 'is_admin' => false])->save();
 
         // Clear existing entries for idempotent seeding
         $user->journalEntries()->delete();

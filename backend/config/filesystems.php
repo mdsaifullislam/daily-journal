@@ -38,6 +38,17 @@ return [
             'report' => false,
         ],
 
+        // Private disk for journal photos: NOT web-accessible (no url, no
+        // symlink). Files are served only via JournalImageController@show
+        // after an ownership/admin check or a valid temporary signature.
+        'private' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private'),
+            'visibility' => 'private',
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
