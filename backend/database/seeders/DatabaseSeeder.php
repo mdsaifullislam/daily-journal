@@ -35,8 +35,37 @@ class DatabaseSeeder extends Seeder
             );
         }
 
-        // 1. Create or update Super Admin User
-        $admin = User::updateOrCreate(
+        // Demo accounts + sample journals are opt-in only. Production seeds
+        // settings (above) and, if ADMIN_EMAIL/ADMIN_PASSWORD are provided,
+        // a first admin whose password is never reset by re-seeding.
+        $seedDemo = filter_var(env('SEED_DEMO', false), FILTER_VALIDATE_BOOLEAN);
+
+        if (! $seedDemo) {
+            $adminEmail = env('ADMIN_EMAIL');
+            $adminPassword = env('ADMIN_PASSWORD');
+            if ($adminEmail && $adminPassword) {
+                User::firstOrCreate(
+                    ['email' => $adminEmail],
+                    [
+                        'name' => env('ADMIN_NAME', 'System Admin'),
+                        'password' => Hash::make($adminPassword),
+                        'role' => 'admin',
+                        'is_admin' => true,
+                        'settings' => [
+                            'theme' => 'light',
+                            'auto_save' => true,
+                            'font_family' => 'sans',
+                        ],
+                    ]
+                );
+            }
+
+            return;
+        }
+
+        // 1. Demo Super Admin (SEED_DEMO=true only). firstOrCreate so
+        // re-seeding never resets an existing account's password.
+        $admin = User::firstOrCreate(
             ['email' => 'admin@example.com'],
             [
                 'name' => 'System Admin',
@@ -53,8 +82,8 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
-        // 2. Create or update Demo User
-        $user = User::updateOrCreate(
+        // 2. Demo User (SEED_DEMO=true only)
+        $user = User::firstOrCreate(
             ['email' => 'demo@example.com'],
             [
                 'name' => 'Alex Morgan',
@@ -71,9 +100,10 @@ class DatabaseSeeder extends Seeder
             ]
         );
 
-        // Clear existing entries for idempotent seeding
-        $user->journalEntries()->delete();
-        $user->tags()->delete();
+        // Do not wipe existing journals on re-seed.
+        if ($user->journalEntries()->exists()) {
+            return;
+        }
 
         // 2. Create Tags
         $tagsData = [

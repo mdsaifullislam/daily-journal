@@ -375,7 +375,13 @@ npm run dev
 
 ## Demo & Admin Credentials
 
-The database seeder automatically initializes two ready-to-use accounts:
+Demo accounts are **opt-in**: they are only created when the backend is seeded
+with `SEED_DEMO=true`, and the login-page quick-fill buttons only appear when
+the frontend is built with `VITE_DEMO_MODE=true`. Never enable either on a
+real deployment. For production, set `ADMIN_EMAIL`/`ADMIN_PASSWORD` before
+seeding to create the first admin (re-seeding never resets its password).
+
+With `SEED_DEMO=true`, the seeder initializes two ready-to-use accounts:
 
 ### 🛡️ Super Administrator Account
 - **Email**: `admin@example.com`
@@ -389,7 +395,7 @@ The database seeder automatically initializes two ready-to-use accounts:
 - **Role**: `user`
 - **Content**: 23 realistic pre-seeded journal entries across all 10 templates, tags, photos, moods, and active writing streaks.
 
-*(On the login page at [http://localhost:5173/login](http://localhost:5173/login), click the **"Admin"** or **"Journalist"** button to auto-fill credentials instantly).*
+*(With `VITE_DEMO_MODE=true`, the login page shows **"Admin"** / **"Journalist"** quick-fill buttons for these accounts).*
 
 ---
 

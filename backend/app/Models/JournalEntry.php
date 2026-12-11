@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use App\Support\HtmlSanitizer;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -38,6 +40,17 @@ class JournalEntry extends Model
     }
 
     protected $appends = ['word_count', 'character_count'];
+
+    /**
+     * Journal content is rendered as HTML in the SPA (including admin
+     * moderation), so sanitise on every write path (store/update/autosave).
+     */
+    protected function content(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value) => HtmlSanitizer::clean($value),
+        );
+    }
 
     public function user(): BelongsTo
     {

@@ -88,9 +88,21 @@ export default function RichEditor({
 
   const handleLink = () => {
     const url = prompt('Enter web link URL:');
-    if (url) {
-      executeCommand('createLink', url);
+    if (!url) return;
+    // Only allow safe schemes — javascript:/data: links are stored XSS.
+    // (The server also sanitises content on save; this is defence in depth.)
+    let parsed;
+    try {
+      parsed = new URL(url.trim());
+    } catch {
+      alert('Please enter a valid URL (starting with https://).');
+      return;
     }
+    if (!['http:', 'https:', 'mailto:'].includes(parsed.protocol)) {
+      alert('Only http, https and mailto links are allowed.');
+      return;
+    }
+    executeCommand('createLink', parsed.href);
   };
 
   const insertChecklist = () => {
