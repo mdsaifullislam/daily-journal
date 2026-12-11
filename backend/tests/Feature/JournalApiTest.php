@@ -56,9 +56,10 @@ class JournalApiTest extends TestCase
             'is_draft' => false,
         ]);
 
-        // Attempt accessing user2's entry as user1
+        // Attempt accessing user2's entry as user1: 404 (not 403), so the
+        // existence of another user's entry is not confirmed (issue #6).
         $response = $this->actingAs($user1)->getJson("/api/journals/{$entryUser2->id}");
-        $response->assertStatus(403);
+        $response->assertStatus(404);
     }
 
     public function test_user_can_create_and_fetch_journal(): void

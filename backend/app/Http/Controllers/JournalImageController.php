@@ -7,7 +7,6 @@ use App\Models\JournalEntry;
 use App\Models\JournalImage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 class JournalImageController extends Controller
 {
@@ -16,14 +15,8 @@ class JournalImageController extends Controller
      */
     public function upload(Request $request, int $journalId): JsonResponse
     {
-        $entry = JournalEntry::findOrFail($journalId);
-
-        if ($entry->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized.',
-            ], 403);
-        }
+        // Owner-scoped: another user's entry returns 404, not 403.
+        $entry = JournalEntry::where('user_id', $request->user()->id)->findOrFail($journalId);
 
         $request->validate([
             'image' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp,gif', 'max:5120'],
@@ -77,20 +70,11 @@ class JournalImageController extends Controller
      */
     public function destroy(Request $request, int $id): JsonResponse
     {
-        $image = JournalImage::with('journalEntry')->findOrFail($id);
+        $image = JournalImage::whereHas('journalEntry', function ($q) use ($request) {
+            $q->where('user_id', $request->user()->id);
+        })->findOrFail($id);
 
-        if ($image->journalEntry->user_id !== $request->user()->id) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unauthorized.',
-            ], 403);
-        }
-
-        // Delete from disk if exists
-        if (Storage::disk('public')->exists($image->image_path)) {
-            Storage::disk('public')->delete($image->image_path);
-        }
-
+        // Model deleting event removes the file from disk.
         $image->delete();
 
         return response()->json([

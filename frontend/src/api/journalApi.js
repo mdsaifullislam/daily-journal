@@ -1,5 +1,15 @@
 import api from './axios';
 
+// journal_date is a plain calendar date, so streaks/"this month" need the
+// browser's timezone rather than the server's (UTC) — see issue #6.
+const browserTimezone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+};
+
 export const journalApi = {
   async getJournals(params = {}) {
     const res = await api.get('/journals', { params });
@@ -75,12 +85,12 @@ export const journalApi = {
   },
 
   async getCalendar(params = {}) {
-    const res = await api.get('/calendar', { params });
+    const res = await api.get('/calendar', { params: { timezone: browserTimezone(), ...params } });
     return res.data;
   },
 
   async getStatistics() {
-    const res = await api.get('/statistics');
+    const res = await api.get('/statistics', { params: { timezone: browserTimezone() } });
     return res.data;
   },
 };
