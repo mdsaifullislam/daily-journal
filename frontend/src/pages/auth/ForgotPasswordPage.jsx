@@ -6,21 +6,21 @@ import { useToastStore } from '../../store/toastStore';
 
 import Button from '../../components/common/Button';
 import Input from '../../components/common/Input';
-import { Mail, ArrowLeft, KeyRound } from 'lucide-react';
+import { Mail, ArrowLeft, KeyRound, MailCheck } from 'lucide-react';
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState('');
-  const [tokenInfo, setTokenInfo] = useState(null);
+  const [sent, setSent] = useState(false);
   const { addToast } = useToastStore();
 
   const forgotMutation = useMutation({
     mutationFn: (emailAddr) => authApi.forgotPassword(emailAddr),
-    onSuccess: (res) => {
-      setTokenInfo(res.data);
-      addToast('Reset instructions generated ✓', 'success');
+    onSuccess: () => {
+      setSent(true);
+      addToast('If an account exists for that email, a reset link has been sent ✓', 'success');
     },
     onError: (err) => {
-      const msg = err.response?.data?.message || 'Email not found in records.';
+      const msg = err.response?.data?.message || 'Could not send the reset link. Please try again.';
       addToast(msg, 'error');
     },
   });
@@ -41,27 +41,21 @@ export default function ForgotPasswordPage() {
             Forgot Password
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Enter your email to receive a password reset token.
+            Enter your email and we will send you a password reset link.
           </p>
         </div>
 
         <div className="bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-800 rounded-3xl p-6 sm:p-8 shadow-xs">
-          {tokenInfo ? (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-900 dark:text-amber-200 space-y-2">
-                <p className="font-bold">Reset Token Generated:</p>
-                <p className="font-mono text-[11px] break-all bg-white/80 dark:bg-stone-900 p-2 rounded-lg">
-                  {tokenInfo.demo_reset_token}
-                </p>
-              </div>
-
-              <Link
-                to={`/reset-password?email=${encodeURIComponent(email)}&token=${tokenInfo.demo_reset_token}`}
-              >
-                <Button variant="primary" size="md" className="w-full">
-                  Proceed to Reset Password
-                </Button>
-              </Link>
+          {sent ? (
+            <div className="space-y-4 text-center">
+              <MailCheck className="w-10 h-10 mx-auto text-emerald-600 dark:text-emerald-400" />
+              <p className="text-sm text-stone-700 dark:text-stone-300">
+                If an account exists for <span className="font-semibold">{email}</span>, a
+                password reset link has been sent. The link expires in 60 minutes.
+              </p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Did not receive it? Check your spam folder, or try again in a few minutes.
+              </p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
