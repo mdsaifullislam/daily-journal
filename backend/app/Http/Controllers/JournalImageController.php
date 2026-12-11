@@ -15,6 +15,9 @@ class JournalImageController extends Controller
     /** Max photos accepted in a single upload request. */
     private const MAX_FILES_PER_REQUEST = 10;
 
+    /** Per-user total photo storage cap (bytes): 1 GB. */
+    private const MAX_USER_STORAGE_BYTES = 1_000_000_000;
+
     /**
      * Upload one or multiple images for a journal entry.
      *
@@ -65,21 +68,53 @@ class JournalImageController extends Controller
             ], 422);
         }
 
-        foreach ($files as $file) {
-            // store() generates a random name and derives the extension from
-            // the server-detected MIME type, never the client filename.
-            $path = $file->store('journal_images', 'private');
+        // Per-user quota: the per-request cap alone let any account
+        // fill the private disk with repeated requests.
+        $incomingBytes = array_sum(array_map(fn ($f) => (int) $f->getSize(), $files));
+        $usedBytes = (int) JournalImage::whereHas('journalEntry',
+            fn ($q) => $q->where('user_id', $request->user()->id))->sum('file_size');
+        if ($usedBytes + $incomingBytes > self::MAX_USER_STORAGE_BYTES) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Photo storage quota exceeded.',
+            ], 422);
+        }
 
-            $imageRecord = JournalImage::create([
-                'journal_entry_id' => $entry->id,
-                'image_path' => $path,
-                'original_name' => $file->getClientOriginalName(),
-                'file_size' => $file->getSize(),
-                'mime_type' => $file->getMimeType(),
-                'caption' => $request->input('caption'),
-            ]);
+        // All-or-nothing batch: if any file/row fails part-way, remove
+        // what this request already stored so a client retry does not
+        // duplicate photos or orphan files.
+        $storedPaths = [];
+        $createdIds = [];
+        try {
+            foreach ($files as $file) {
+                // store() generates a random name and derives the
+                // extension from the server-detected MIME type, never
+                // the client filename. The private disk has
+                // 'throw' => false, so a failed store returns false.
+                $path = $file->store('journal_images', 'private');
+                if (! $path) {
+                    throw new \RuntimeException('Failed to store uploaded photo.');
+                }
+                $storedPaths[] = $path;
 
-            $uploadedImages[] = new JournalImageResource($imageRecord);
+                $imageRecord = JournalImage::create([
+                    'journal_entry_id' => $entry->id,
+                    'image_path' => $path,
+                    'original_name' => $file->getClientOriginalName(),
+                    'file_size' => $file->getSize(),
+                    'mime_type' => $file->getMimeType(),
+                    'caption' => $request->input('caption'),
+                ]);
+                $createdIds[] = $imageRecord->id;
+
+                $uploadedImages[] = new JournalImageResource($imageRecord);
+            }
+        } catch (\Throwable $e) {
+            JournalImage::whereIn('id', $createdIds)->delete();
+            foreach ($storedPaths as $storedPath) {
+                Storage::disk('private')->delete($storedPath);
+            }
+            throw $e;
         }
 
         return response()->json([
@@ -106,23 +141,20 @@ class JournalImageController extends Controller
      */
     public function show(Request $request, int $id): StreamedResponse|JsonResponse
     {
-        $image = JournalImage::with('journalEntry')->findOrFail($id);
+        // Uniform 404 for nonexistent, unauthenticated and unauthorised
+        // alike: sequential ids must not be an existence oracle
+        // (401/403 vs 404 previously revealed which photos exist).
+        $image = JournalImage::with('journalEntry')->find($id);
+        if (! $image) {
+            abort(404);
+        }
 
         if (! $request->hasValidSignature()) {
             $user = $request->user('sanctum');
 
-            if (! $user) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthenticated.',
-                ], 401);
-            }
-
-            if ($image->journalEntry->user_id !== $user->id && ! $user->isAdmin()) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unauthorized.',
-                ], 403);
+            if (! $user
+                || ($image->journalEntry->user_id !== $user->id && ! $user->isAdmin())) {
+                abort(404);
             }
         }
 

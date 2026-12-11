@@ -28,7 +28,11 @@ Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middle
 // purpose: <img> tags cannot send a bearer token, so the controller
 // accepts either a valid temporary signature or a Sanctum token belonging
 // to the owner/an admin, and rejects everything else.
+// Throttled: signed URLs are bearer links and ids are sequential, so
+// unthrottled replay/enumeration must be rate-limited. 120/min per IP
+// still allows a gallery page of <img> tags to load.
 Route::get('/journals/images/{id}/file', [JournalImageController::class, 'show'])
+    ->middleware('throttle:120,1')
     ->name('journal-images.show');
 
 /*
@@ -59,7 +63,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/drafts', [JournalEntryController::class, 'drafts']);
 
     // Image Upload & Delete
-    Route::post('/journals/{id}/images', [JournalImageController::class, 'upload']);
+    Route::post('/journals/{id}/images', [JournalImageController::class, 'upload'])->middleware('throttle:20,1');
     Route::delete('/journals/images/{id}', [JournalImageController::class, 'destroy']);
 
     // Tags

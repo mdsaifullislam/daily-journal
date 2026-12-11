@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
@@ -140,31 +141,54 @@ class AdminUserController extends Controller
             'bio' => 'nullable|string|max:1000',
         ]);
 
-        $wasAdmin = $user->isAdmin();
-        $emailChanged = $validated['email'] !== $user->email;
+        // Whole update + token revocation under the user-row lock
+        // login() takes, so a racing login cannot mint a token that
+        // survives the revocation.
+        $result = DB::transaction(function () use ($request, $user, $validated) {
+            $user = User::where('id', $user->id)->lockForUpdate()->firstOrFail();
+            $wasAdmin = $user->isAdmin();
+            $emailChanged = $validated['email'] !== $user->email;
+            $demoting = $wasAdmin && $validated['role'] !== 'admin';
 
-        $updateData = [
-            'name' => $validated['name'],
-            'email' => $validated['email'],
-            'bio' => $validated['bio'] ?? $user->bio,
-        ];
+            // Refuse demoting the last remaining admin (incl. self):
+            // with token revocation on demotion there would be no way
+            // back in short of DB access.
+            if ($demoting && User::where(fn ($q) => $q->where('is_admin', true)->orWhere('role', 'admin'))->count() <= 1) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Cannot demote the last remaining administrator.',
+                ], 422);
+            }
 
-        if (! empty($validated['password'])) {
-            $updateData['password'] = Hash::make($validated['password']);
+            $updateData = [
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'bio' => $validated['bio'] ?? $user->bio,
+            ];
+            if (! empty($validated['password'])) {
+                $updateData['password'] = Hash::make($validated['password']);
+            }
+
+            $user->update($updateData);
+            $user->forceFill([
+                'role' => $validated['role'],
+                'is_admin' => $validated['role'] === 'admin',
+            ])->save();
+
+            // Credential or privilege changes revoke existing tokens: a
+            // demoted admin or a user whose password/email an admin just
+            // changed must not keep riding an old token (issue #5).
+            if (! empty($validated['password']) || $emailChanged || ($wasAdmin && ! $user->isAdmin())) {
+                $user->tokens()->delete();
+            }
+
+            return $user;
+        });
+
+        if ($result instanceof JsonResponse) {
+            return $result;
         }
-
-        $user->update($updateData);
-        $user->forceFill([
-            'role' => $validated['role'],
-            'is_admin' => $validated['role'] === 'admin',
-        ])->save();
-
-        // Credential or privilege changes revoke existing tokens: a
-        // demoted admin or a user whose password/email an admin just
-        // changed must not keep riding an old token (issue #5).
-        if (! empty($validated['password']) || $emailChanged || ($wasAdmin && ! $user->isAdmin())) {
-            $user->tokens()->delete();
-        }
+        $user = $result;
 
         return response()->json([
             'success' => true,
@@ -192,6 +216,14 @@ class AdminUserController extends Controller
             return response()->json([
                 'success' => false,
                 'message' => 'You cannot delete your own administrator account.',
+            ], 422);
+        }
+
+        if ($user->isAdmin()
+            && User::where(fn ($q) => $q->where('is_admin', true)->orWhere('role', 'admin'))->count() <= 1) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Cannot delete the last remaining administrator.',
             ], 422);
         }
 

@@ -46,13 +46,13 @@ class PrivatePhotosAndAuthHardeningTest extends TestCase
         Storage::disk('private')->assertExists($image->image_path);
         Storage::disk('public')->assertMissing($image->image_path);
 
-        // No signature, no token: rejected. (Forget the actingAs user.)
+        // No signature, no token / another user's token: uniform 404,
+        // indistinguishable from a nonexistent photo (no oracle).
         $this->app['auth']->forgetGuards();
-        $this->getJson("/api/journals/images/{$image->id}/file")->assertUnauthorized();
-
-        // Another user's token: forbidden.
+        $this->getJson("/api/journals/images/{$image->id}/file")->assertNotFound();
         $other = User::factory()->create();
-        $this->actingAs($other)->getJson("/api/journals/images/{$image->id}/file")->assertForbidden();
+        $this->actingAs($other)->getJson("/api/journals/images/{$image->id}/file")->assertNotFound();
+        $this->getJson('/api/journals/images/999999/file')->assertNotFound();
 
         // Owner token and the signed URL both work.
         $this->actingAs($owner)->get("/api/journals/images/{$image->id}/file")->assertOk();
@@ -142,5 +142,80 @@ class PrivatePhotosAndAuthHardeningTest extends TestCase
         ]);
 
         $this->assertFalse($user->fresh()->isAdmin());
+    }
+
+    // ---- Fix wave 3 (second-pass review) ----
+
+    public function test_move_to_private_moves_rows_and_orphans_and_is_idempotent(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+        $owner = User::factory()->create();
+        $entry = $this->entryFor($owner);
+        Storage::disk('public')->put('journal_images/legacy.jpg', 'photo-bytes');
+        JournalImage::create(['journal_entry_id' => $entry->id,
+            'image_path' => 'journal_images/legacy.jpg', 'file_size' => 11]);
+        // Orphan: on public disk, no row.
+        Storage::disk('public')->put('journal_images/orphan.jpg', 'orphan-bytes');
+
+        $this->artisan('journal-images:move-to-private')->assertExitCode(0);
+
+        Storage::disk('private')->assertExists('journal_images/legacy.jpg');
+        Storage::disk('private')->assertExists('journal_images/orphan.jpg');
+        Storage::disk('public')->assertMissing('journal_images/legacy.jpg');
+        Storage::disk('public')->assertMissing('journal_images/orphan.jpg');
+        $this->assertSame('photo-bytes', Storage::disk('private')->get('journal_images/legacy.jpg'));
+
+        // Idempotent re-run.
+        $this->artisan('journal-images:move-to-private')->assertExitCode(0);
+    }
+
+    public function test_move_to_private_keeps_both_on_collision_and_fails(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+        $owner = User::factory()->create();
+        $entry = $this->entryFor($owner);
+        Storage::disk('public')->put('journal_images/clash.jpg', 'public-version');
+        Storage::disk('private')->put('journal_images/clash.jpg', 'different-private');
+        JournalImage::create(['journal_entry_id' => $entry->id,
+            'image_path' => 'journal_images/clash.jpg', 'file_size' => 14]);
+        // Missing file row also fails rather than reporting success.
+        JournalImage::create(['journal_entry_id' => $entry->id,
+            'image_path' => 'journal_images/gone.jpg', 'file_size' => 1]);
+
+        $this->artisan('journal-images:move-to-private')->assertExitCode(1);
+
+        // Neither copy deleted.
+        Storage::disk('public')->assertExists('journal_images/clash.jpg');
+        Storage::disk('private')->assertExists('journal_images/clash.jpg');
+    }
+
+    public function test_self_service_email_change_revokes_other_tokens(): void
+    {
+        $user = User::factory()->create();
+        $current = $user->createToken('auth_token')->plainTextToken;
+        $other = $user->createToken('auth_token')->plainTextToken;
+
+        $this->withToken($current)->putJson('/api/user/profile', [
+            'email' => 'new-address@example.com',
+        ])->assertOk();
+
+        $this->withToken($other)->getJson('/api/user')->assertUnauthorized();
+        $this->withToken($current)->getJson('/api/user')->assertOk();
+    }
+
+    public function test_last_admin_cannot_demote_themselves(): void
+    {
+        $admin = User::factory()->create();
+        $admin->forceFill(['role' => 'admin', 'is_admin' => true])->save();
+
+        $this->actingAs($admin)->putJson("/api/admin/users/{$admin->id}", [
+            'name' => $admin->name,
+            'email' => $admin->email,
+            'role' => 'user',
+        ])->assertUnprocessable();
+
+        $this->assertTrue($admin->fresh()->isAdmin());
     }
 }
